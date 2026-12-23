@@ -6,7 +6,7 @@ Checked on 23 December 2026. **Checked** = I read the project or provider page. 
 
 - A 3B local model cannot reliably drive MCP tools on its own. So Reel Studio calls ffmpeg and the voice engine directly from code, and uses the model only for writing. MCP servers are useful when a stronger agent (Claude Code, Claude Desktop) does the driving.
 - Skills work well with a local model because they are just instructions. Keep them short.
-- Your PC (i5-4210U, 12 GB RAM, GeForce GT 820M) is too weak for local AI video or practical local image generation. Use stock footage, your own clips or drawn backgrounds.
+- An older laptop (dual-core CPU, no modern GPU) is too weak for local AI video or practical local image generation. Use stock footage, your own clips or drawn backgrounds.
 
 ## Building blocks
 
