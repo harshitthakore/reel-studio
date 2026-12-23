@@ -1,0 +1,13 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# generated and personal files
+output/
+cache/
+media/*
+music/*
+!media/.gitkeep
+!music/.gitkeep
+node_modules/

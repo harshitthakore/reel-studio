@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reel Studio</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1016; --card:#181a23; --line:#2b2e3b; --text:#eef0f6; --muted:#9aa0b4; --accent:#8b5cf6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:980px; margin:0 auto; padding:24px; display:grid; gap:20px; grid-template-columns:1fr 340px; }
+  header { grid-column:1/-1; }
+  h1 { margin:0; font-size:24px; }
+  p { margin:4px 0; color:var(--muted); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; min-width:0; }
+  label { display:block; font-size:13px; color:var(--muted); margin:12px 0 4px; }
+  textarea, select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; }
+  textarea { min-height:120px; resize:vertical; }
+  .row { display:grid; gap:10px; grid-template-columns:1fr 1fr; }
+  button { margin-top:16px; width:100%; padding:12px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:600 15px system-ui; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  progress { width:100%; accent-color:var(--accent); }
+  video { width:100%; aspect-ratio:9/16; background:#000; border-radius:8px; }
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg); padding:10px; border-radius:8px; font:13px/1.5 system-ui; }
+  ol { padding-left:20px; }
+  a { color:#b9a3ff; }
+  .error { color:#ff8a8a; }
+  [hidden] { display:none !important; }
+  @media (max-width:760px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Reel Studio</h1>
+    <p>Type an idea. Your local Ollama model writes it, Windows reads it, ffmpeg renders a 9:16 reel.</p>
+  </header>
+
+  <section>
+    <form id="form">
+      <label for="idea">Your idea</label>
+      <textarea id="idea" required minlength="3" maxlength="2000" placeholder="e.g. 3 habits that help students focus while studying"></textarea>
+      <div class="row">
+        <div><label for="style">Skill (video style)</label><select id="style"><option value="auto">Auto pick</option></select></div>
+        <div><label for="seconds">Length</label><select id="seconds"><option value="15">About 15 s</option><option value="30" selected>About 30 s</option><option value="45">About 45 s</option></select></div>
+        <div><label for="model">Ollama model</label><select id="model"></select></div>
+        <div><label for="voice">Voice</label><select id="voice"><option value="">System default</option></select></div>
+      </div>
+      <label for="source">Backgrounds</label>
+      <select id="source">
+        <option value="auto">Auto: my media folder, then Pixabay, then generated</option>
+        <option value="ai">AI 3D cartoon images (Cloudflare)</option>
+        <option value="media">My media folder</option>
+        <option value="pixabay">Pixabay stock video</option>
+        <option value="generated">Generated gradients (offline)</option>
+      </select>
+      <label for="captions">Captions</label>
+      <select id="captions">
+        <option value="headline">Headline + highlighted word</option>
+        <option value="karaoke">Big karaoke capitals</option>
+      </select>
+      <p id="note"></p>
+      <button id="go">Generate reel</button>
+    </form>
+    <div id="status" hidden>
+      <p id="step" aria-live="polite"></p>
+      <progress id="bar" max="100" value="0"></progress>
+    </div>
+    <div id="script" hidden>
+      <h3 id="title"></h3>
+      <ol id="scenes"></ol>
+      <label>Post caption</label>
+      <pre id="post"></pre>
+    </div>
+  </section>
+
+  <section>
+    <video id="video" controls playsinline></video>
+    <p><a id="download" hidden download="reel.mp4">Download MP4</a></p>
+    <p id="saved"></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const option = (value, label) => new Option(label, value);
+
+async function api(url, options) {
+  const res = await fetch(url, options);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+async function loadOptions() {
+  const o = await api('/api/options');
+  o.models.forEach((m) => $('model').add(option(m, m)));
+  o.voices.forEach((v) => $('voice').add(option(v, v)));
+  o.styles.forEach((s) => $('style').add(option(s.id, s.name)));
+  const notes = [];
+  if (!o.models.length) { notes.push('Ollama is not reachable or has no models. Start Ollama and reload.'); $('go').disabled = true; }
+  if (!o.pixabay) notes.push('Pixabay is off: add PIXABAY_API_KEY to the .env file to use stock video.');
+  if (!o.cloudflare) notes.push('AI cartoon images are off: add the two Cloudflare values to .env.');
+  $('note').textContent = notes.join(' ');
+}
+
+function show(result) {
+  $('video').src = result.video;
+  $('download').href = result.video;
+  $('download').hidden = false;
+  $('saved').textContent = `${result.seconds.toFixed(1)} s · saved to ${result.file}`;
+  $('title').textContent = `${result.title} (${result.style ?? 'no style'})`;
+  $('scenes').replaceChildren(...result.scenes.map((s) => Object.assign(document.createElement('li'), { textContent: s.narration })));
+  $('post').textContent = result.post;
+  $('script').hidden = false;
+}
+
+function setStatus(text, percent, isError) {
+  $('status').hidden = false;
+  $('step').textContent = text;
+  $('step').className = isError ? 'error' : '';
+  $('bar').value = percent;
+}
+
+$('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('go').disabled = true;
+  try {
+    const body = Object.fromEntries(['idea', 'style', 'seconds', 'model', 'voice', 'source', 'captions'].map((id) => [id, $(id).value]));
+    let job = await api('/api/reels', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    while (job.status === 'queued' || job.status === 'running') {
+      setStatus(job.step, job.percent);
+      await new Promise((r) => setTimeout(r, 1500));
+      job = await api(`/api/reels/${job.id}`);
+    }
+    if (job.status === 'error') throw new Error(job.error);
+    setStatus(['Done', ...job.result.warnings].join(' · '), 100);
+    show(job.result);
+  } catch (err) {
+    setStatus(err.message, 0, true);
+  } finally {
+    $('go').disabled = false;
+  }
+});
+
+loadOptions().catch((err) => setStatus(err.message, 0, true));
+</script>
+</body>
+</html>
